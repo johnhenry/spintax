@@ -17,12 +17,12 @@ combination, lazily via JS iterators. Single package, Node >= 26, `node --test`
    the actual published API; each one is self-verifying (asserts and exits
    non-zero on failure), not just a demo script.
 3. A genuinely fresh clone:
-   `git clone . /tmp/spintax-verifyN && cd $_ && npm ci && npm test`.
+   `git clone . /tmp/spintax-verifyN && cd $_ && npm install && npm test`.
    Catches missing entries in `package.json`'s `files` array or undeclared
    deps that a checked-out tree hides.
 4. Commit, push, close the issue with a comment naming the commit SHA.
 
-CI (`.github/workflows/test.yml`) runs the same test suite; match it locally
+CI (`.github/workflows/ci.yml`) runs the same tests and examples; match it locally
 before pushing.
 
 ## Repo-specific gotchas
@@ -62,7 +62,7 @@ templates) without adding a second parsing mode to the core grammar.
 
 ## Releases
 
-Bump `version` in `package.json` in a PR, add the `CHANGELOG.md` entry, merge,
-then `gh release create v<version>` -- the release event triggers
-`.github/workflows/publish.yml`, which is idempotent (skips if the version is
-already on npm).
+`main` is the release branch. Bump `version` in `package.json` in a PR, add the
+`CHANGELOG.md` entry and merge: the push to `main` runs
+`.github/workflows/publish.yml`, which publishes if that version is not on npm
+yet, then tags `v<version>` and creates the GitHub Release.

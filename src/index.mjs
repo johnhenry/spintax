@@ -71,6 +71,19 @@ class ChoicesGenerator extends Generator {
 }
 
 /**
+ * Number of digits after the decimal point in a number's shortest form
+ * @param {number} value
+ * @returns {number}
+ * @private
+ */
+function decimalPlaces(value) {
+  const [, fraction = "", exponent = "0"] = /(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(
+    String(value)
+  );
+  return Math.max(0, fraction.length - Number(exponent));
+}
+
+/**
  * Generator for numerical ranges
  * @implements {CartesianGenerator<number>}
  */
@@ -80,12 +93,19 @@ class RangeGenerator extends Generator {
    * @param {number} end - Ending value (inclusive)
    * @param {number} step - Increment between values
    * @param {boolean} [includeEnd=true] - Always include the end value even if not divisible by step
+   * @throws {RangeError} If step is zero or negative and start <= end, since
+   * such a range would never finish
    * @example
-   * new RangeGenerator(1, 10, 2) // 1, 3, 5, 7, 9
+   * new RangeGenerator(1, 10, 2) // 1, 3, 5, 7, 9, 10
    * new RangeGenerator(1, 10, 3, true) // 1, 4, 7, 10
    */
   constructor(start, end, step = 1, includeEnd = true) {
     super();
+    if (step <= 0 && start <= end) {
+      throw new RangeError(
+        `Range step must be greater than 0, got ${step} (range ${start} to ${end})`
+      );
+    }
     this.start = start;
     this.end = end;
     this.step = step;
@@ -93,66 +113,100 @@ class RangeGenerator extends Generator {
   }
 
   /**
+   * Describes the range: how many values lie on the step grid, whether the
+   * last of those is the end value, and whether the end must be appended.
+   * Values are computed from their index (start + i * step), rounded to the
+   * decimal places of start and step, so floating-point error does not
+   * accumulate.
+   * @private
+   */
+  grid() {
+    const { start, end, step, includeEnd } = this;
+    if (!(start <= end)) {
+      return { length: 0, endsOnGrid: false, appendEnd: false };
+    }
+
+    const places = Math.max(decimalPlaces(start), decimalPlaces(step));
+    const valueOf = (i) => {
+      if (i === 0) return start;
+      const value = start + i * step;
+      return places > 0 && places <= 100
+        ? Number(value.toFixed(places))
+        : value;
+    };
+
+    const quotient = (end - start) / step;
+    if (Number.isNaN(quotient)) {
+      return { valueOf, length: 1, endsOnGrid: false, appendEnd: false };
+    }
+
+    // Allow a few units of floating-point error when deciding whether the
+    // grid lands on the end (integer grids are exact).
+    const tolerance =
+      places === 0
+        ? 0
+        : Math.min(
+            step / 2,
+            4 * Number.EPSILON * Math.max(Math.abs(start), Math.abs(end))
+          );
+    let last = Math.round(quotient);
+    const endsOnGrid = Math.abs(valueOf(last) - end) <= tolerance;
+    if (!endsOnGrid && valueOf(last) > end) last--;
+
+    return {
+      valueOf,
+      length: last + 1,
+      endsOnGrid,
+      appendEnd: includeEnd && !endsOnGrid,
+    };
+  }
+
+  /**
    * Returns all values in this range
    * @returns {Iterable<number>}
    */
   *values() {
-    for (let i = this.start; i <= this.end; i += this.step) {
-      yield i;
+    const { valueOf, length, endsOnGrid, appendEnd } = this.grid();
+    for (let i = 0; i < length; i++) {
+      yield endsOnGrid && i === length - 1 ? this.end : valueOf(i);
     }
 
     // If includeEnd is true and the last value wasn't included due to step,
     // include the end value explicitly
-    if (
-      this.includeEnd &&
-      (this.end - this.start) % this.step !== 0 &&
-      this.end >
-        this.start + Math.floor((this.end - this.start) / this.step) * this.step
-    ) {
+    if (appendEnd) {
       yield this.end;
     }
   }
 
   /**
    * Computes the number of values this range produces analytically
-   * (i.e. without enumerating them), mirroring the exact semantics of
-   * {@link RangeGenerator#values}. This is what makes count() safe to call
+   * (i.e. without enumerating them). This is what makes count() safe to call
    * on arbitrarily large ranges (e.g. {1,1000000000}) — it's O(1) instead
    * of O(range size).
    * @returns {number}
    */
   size() {
-    const { start, end, step, includeEnd } = this;
+    const { length, appendEnd } = this.grid();
+    return appendEnd ? length + 1 : length;
+  }
 
-    let mainCount;
-    if (step > 0) {
-      // Mirrors `for (let i = start; i <= end; i += step)`
-      mainCount = start > end ? 0 : Math.floor((end - start) / step) + 1;
-    } else if (step < 0) {
-      // With a non-positive step, `i <= end` either never holds (0
-      // iterations, when start > end) or always holds (infinite, when
-      // start <= end) in the enumeration-based implementation. We report
-      // Infinity rather than hanging.
-      mainCount = start <= end ? Infinity : 0;
-    } else {
-      // step === 0: the loop condition never changes, so it's either an
-      // infinite loop (start <= end) or never runs (start > end).
-      mainCount = start <= end ? Infinity : 0;
+  /**
+   * Returns the value at an index without enumerating the range, or
+   * undefined if the index is not an integer within it (the same result as
+   * indexing an array)
+   * @param {number} index
+   * @returns {number|undefined}
+   */
+  at(index) {
+    const i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || String(i) !== String(index)) {
+      return undefined;
     }
-
-    if (!isFinite(mainCount)) return mainCount;
-
-    let extra = 0;
-    if (
-      includeEnd &&
-      step !== 0 &&
-      (end - start) % step !== 0 &&
-      end > start + Math.floor((end - start) / step) * step
-    ) {
-      extra = 1;
+    const { valueOf, length, endsOnGrid, appendEnd } = this.grid();
+    if (i < length) {
+      return endsOnGrid && i === length - 1 ? this.end : valueOf(i);
     }
-
-    return mainCount + extra;
+    return appendEnd && i === length ? this.end : undefined;
   }
 }
 
@@ -234,7 +288,7 @@ function* cartesianProduct(generators) {
     if (idx < cache.length) return true;
     if (exhausted[pos]) return false;
     if (!iterators[pos]) {
-      iterators[pos] = generators[pos].values();
+      iterators[pos] = generators[pos].values()[Symbol.iterator]();
     }
     while (cache.length <= idx) {
       const { value, done } = iterators[pos].next();
@@ -295,15 +349,15 @@ const range = (start, end, step = 1, includeEnd = true) =>
  * Tagged template function that processes template strings with embedded generators
  * @param {TemplateStringsArray} strings - String parts
  * @param {...any} expressions - Expressions that may contain generators
- * @returns {IterableIterator<string>}
+ * @returns {Iterable<string>}
  * @example
  * compile`Hello ${['world', 'universe']}!`
  */
 function compile(strings, ...expressions) {
   const generators = expressions.map((expr) =>
-    expr instanceof Generator
+    expr instanceof Generator || Array.isArray(expr)
       ? expr
-      : Array.isArray(expr)
+      : typeof expr?.values === "function"
       ? expr
       : new StaticGenerator(expr)
   );
@@ -325,6 +379,22 @@ function compile(strings, ...expressions) {
 }
 
 /**
+ * Escapes a string so that it matches literally in a regular expression
+ * @param {string} text
+ * @returns {string}
+ * @private
+ */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Escapes a string for use inside a regular expression character class
+ * @param {string} text
+ * @returns {string}
+ * @private
+ */
+const escapeCharacterClass = (text) => text.replace(/[\]\\^-]/g, "\\$&");
+
+/**
  * Determines if a pattern contains only numeric values and commas (a range pattern)
  * @param {string} pattern - The pattern to check
  * @param {string} separator - The separator character
@@ -336,7 +406,7 @@ function isRangePattern(pattern, separator = ",") {
   const noWhitespace = pattern.replace(/\s+/g, "");
 
   // Remove trailing commas if present
-  const separatorPattern = new RegExp(`\\${separator}+$`);
+  const separatorPattern = new RegExp(`(?:${escapeRegExp(separator)})+$`);
   const trimmedPattern = noWhitespace.replace(separatorPattern, "");
 
   // Must have at least one comma to be a range
@@ -373,11 +443,11 @@ function parseRangePattern(pattern, separator = ",") {
   const noWhitespace = pattern.replace(/\s+/g, "");
 
   // Remove trailing commas
-  const separatorPattern = new RegExp(`\\${separator}+$`);
+  const separatorPattern = new RegExp(`(?:${escapeRegExp(separator)})+$`);
   const trimmedPattern = noWhitespace.replace(separatorPattern, "");
 
   // Split by comma and convert to numbers
-  const parts = trimmedPattern.split(separator).map((part) => parseFloat(part));
+  const parts = trimmedPattern.split(separator).map((part) => Number(part));
 
   const start = parts[0];
   const end = parts[1];
@@ -412,7 +482,9 @@ function subHelper(template, { patternStart, patternEnd } = {}) {
   // Find all {...} patterns
   const patterns = [];
   const patternRegex = new RegExp(
-    `${patternStart}([^${patternEnd}]+)${patternEnd}`,
+    `${escapeRegExp(patternStart)}([^${escapeCharacterClass(
+      patternEnd
+    )}]+)${escapeRegExp(patternEnd)}`,
     "g"
   );
   const stringParts = [];
@@ -453,7 +525,7 @@ function subHelper(template, { patternStart, patternEnd } = {}) {
  * @param {string} options.separatorRange - Separator for range patterns (default: ',')
  * @param {string} options.separatorChoices - Separator for choices patterns (default: '|')
  * @param {string} options.backReferenceMarker - Marker for back references (default: '$')
- * @returns {IterableIterator<string>} Iterator of all pattern combinations
+ * @returns {Iterable<string>} Iterable of all pattern combinations
  * @example
  * parse('Count: {1,5}') // Equivalent to compile`Count: ${range(1, 5)}`
  * parse('Color: {red|green|blue}') // Equivalent to compile`Color: ${['red', 'green', 'blue']}`
@@ -475,7 +547,9 @@ function parse(
   });
 
   // First pass: identify back references
-  const backReferenceRegex = new RegExp(`\\${backReferenceMarker}(\\d+)`);
+  const backReferenceRegex = new RegExp(
+    `${escapeRegExp(backReferenceMarker)}(\\d+)`
+  );
   const backReferences = [];
   const generatorPatterns = [];
   
@@ -569,7 +643,7 @@ function parse(
               resolvedCombination[i] = refValue;
             } else {
               // Invalid back reference
-              resolvedCombination[i] = `{${backReferenceMarker}${refIndex}}`;
+              resolvedCombination[i] = patternStart + patterns[i] + patternEnd;
             }
           }
         }
@@ -620,7 +694,9 @@ function count(
   });
 
   // First pass: identify back references
-  const backReferenceRegex = new RegExp(`\\${backReferenceMarker}(\\d+)`);
+  const backReferenceRegex = new RegExp(
+    `${escapeRegExp(backReferenceMarker)}(\\d+)`
+  );
   const actualChoicePatterns = [];
   
   // Separate back references from regular patterns
@@ -686,7 +762,9 @@ const choose = (
   });
 
   // First pass: identify back references
-  const backReferenceRegex = new RegExp(`\\${backReferenceMarker}(\\d+)`);
+  const backReferenceRegex = new RegExp(
+    `${escapeRegExp(backReferenceMarker)}(\\d+)`
+  );
   const backReferences = [];
   const generatorPatterns = [];
   
@@ -706,7 +784,8 @@ const choose = (
     }
   }
   
-  // Convert patterns to arrays of values
+  // Convert patterns to arrays of options, or to ranges (read by index so
+  // that a large range is never materialized)
   const generators = generatorPatterns.map((pattern) => {
     if (!pattern) {
       // Back reference placeholder (will be replaced during resolution)
@@ -714,7 +793,7 @@ const choose = (
     } else if (isRangePattern(pattern, separatorRange)) {
       // It's a range pattern, parse ignoring whitespace
       const [start, end, step] = parseRangePattern(pattern, separatorRange);
-      return [...range(start, end, step)];
+      return range(start, end, step);
     } else {
       // It's a choices pattern, preserve whitespace
       return pattern.split(separatorChoices);
@@ -733,13 +812,18 @@ const choose = (
         // This is a regular pattern (not a back reference)
         const values = generators[i];
         
+        const isRange = values instanceof RangeGenerator;
+        const size = isRange ? values.size() : values.length;
+
         // Get the choice index (provided or random)
         const choiceIndex = inputChoices[inputChoiceIndex] !== undefined
           ? inputChoices[inputChoiceIndex]
-          : Math.floor(Math.random() * values.length);
+          : Math.floor(Math.random() * size);
         
         // Store the selected value
-        resolvedValues[i] = values[choiceIndex];
+        resolvedValues[i] = isRange
+          ? values.at(choiceIndex)
+          : values[choiceIndex];
         inputChoiceIndex++; // Move to next input choice
       }
     }
@@ -754,7 +838,7 @@ const choose = (
         let actualChoiceCount = 0;
         let refValue = null;
         
-        for (let j = 0; j < patterns.length; j++) {
+        for (let j = 0; j < i; j++) {
           if (backReferences[j] === null) {
             // This is an actual choice
             if (actualChoiceCount === refIndex) {
@@ -771,7 +855,7 @@ const choose = (
           resolvedValues[i] = refValue;
         } else {
           // Invalid back reference
-          resolvedValues[i] = `{${backReferenceMarker}${refIndex}}`;
+          resolvedValues[i] = patternStart + patterns[i] + patternEnd;
         }
       }
     }

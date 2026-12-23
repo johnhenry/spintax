@@ -4,7 +4,37 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Ranges with decimal steps: values are computed by index and rounded to the
+  precision of the start and step, so the end value is included exactly once
+  and `count()` matches `parse()`. Output changes: `{0,1,0.3}` now yields `0.9`
+  instead of `0.8999999999999999`.
+- A step of zero or less with start <= end now throws a `RangeError` from
+  `range`, `parse`, `count` and `choose`, instead of looping forever, running
+  out of memory or reporting `Infinity`.
+- A descending range with a step that does not divide the distance (such as
+  `{5,1,3}`) is now empty, like other descending ranges; it yielded the end
+  value.
+- `choose()` reads ranges by index instead of expanding them into arrays.
+- `choose()` leaves a forward back reference literal, as `parse()` does.
+- Custom delimiters, separators and back-reference markers are matched
+  literally. If you were escaping them for a regular expression yourself (for
+  example `patternStart: "\\["`), pass the plain character instead.
+- An invalid back reference is left as written, with your delimiters.
+- Range bounds written as `0x10`, `0b1` or `0o7` are read as that number, not
+  as `0`.
+- `compile` expands any object with a `values()` method (including `Set` and
+  `Map`), not only arrays and `range()` results.
+- Types: `parse` and `compile` return `Iterable<string>` (they never returned
+  iterators), `range()` results are iterable, and `compile` accepts any
+  expression.
+
 ## 0.0.1 -- 2026-09-26
+
+### Changed
+
+- `engines.node` floor raised to `>=26.0.0`.
 
 ### Added
 

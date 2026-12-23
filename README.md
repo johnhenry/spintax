@@ -54,8 +54,6 @@ You can also import the library directly in your HTML file using a CDN:
 </script>
 ```
 
-Note that `https://ga.jspm.io/npm:@johnhenry/spintax@0.0.0/src/index.mjs` is also available.
-
 ## Key Features
 
 - **String pattern parsing**: Create string variations using intuitive pattern syntax
@@ -121,7 +119,21 @@ parse("Value: {1,5}");
 // With step value
 parse("Value: {0,10,2}");
 // Generates: "Value: 0", "Value: 2", "Value: 4", "Value: 6", "Value: 8", "Value: 10"
+
+// The end value is included even when the step overshoots it
+parse("Value: {0,1,0.3}");
+// Generates: "Value: 0", "Value: 0.3", "Value: 0.6", "Value: 0.9", "Value: 1"
 ```
+
+Ranges only count up:
+
+- A start greater than the end (`{5,1}`) is an empty range, so the whole
+  template produces nothing.
+- A step of zero or less, with the start not greater than the end
+  (`{1,5,0}`, `{1,5,-1}`), throws a `RangeError`.
+
+Each value is computed from its position (`start + i * step`) and rounded to
+the number of decimal places in `start` and `step`.
 
 ### Pattern Combinations
 
@@ -247,8 +259,25 @@ While `parse` is the primary function exported from the library, there are addit
 ### Supporting Utilities
 
 ```javascript
-import { compile, range, count } from "@johnhenry/spintax";
+import { parse, compile, range, count, choose } from "@johnhenry/spintax";
 ```
+
+`parse` is also the default export. `parse` and `compile` return iterables,
+not iterators: use `for...of` or spread, or call `[Symbol.iterator]()` to
+step through by hand.
+
+### Options
+
+`parse`, `count` and `choose` accept an options object as their second
+argument. Every value is matched literally.
+
+| Option | Default | Controls |
+| --- | --- | --- |
+| `patternStart` | `{` | opening delimiter |
+| `patternEnd` | `}` | closing delimiter (a pattern body cannot contain any of its characters) |
+| `separatorRange` | `,` | separator between range bounds and step |
+| `separatorChoices` | `\|` | separator between choices |
+| `backReferenceMarker` | `$` | prefix of a back reference |
 
 ### `compile` Tagged Template Function
 
@@ -257,6 +286,9 @@ For programmatic template creation with JavaScript expressions:
 ```javascript
 compile`Hello ${["world", "universe"]}!`;
 ```
+
+Each expression can be an array, a `range()`, any object with a `values()`
+method returning an iterable, or a single static value.
 
 ### `range(start, end, step = 1, includeEnd = true)`
 
@@ -278,7 +310,7 @@ count("Hello {world|people|nurse}!"); // 3
 
 ### `choose(template)`
 
-Produces a function that yields specific combinations based on the indexs passed to it:
+Produces a function that returns a specific combination based on the indices passed to it, one per pattern (back references take none):
 
 ```javascript
 const gen = choose("Hello {world|nurse}!");
@@ -291,6 +323,9 @@ Omitting the index returns a random combination:
 ```javascript
 gen(); // "Hello world!" or "Hello nurse!"
 ```
+
+Indices are not validated: an out-of-range index puts `undefined` in the
+output. Ranges are read by index, so large ranges are not expanded.
 
 ## Examples
 
