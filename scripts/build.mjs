@@ -34,6 +34,6 @@ try {
 console.log(
   `\n✨ ${packageData.name} v${packageData.version} built successfully!`
 );
-console.log("Run the following commands to publish:");
-console.log("  npm test         # Run tests again");
-console.log("  npm publish      # Publish to npm registry");
+console.log(
+  "To release, bump the version and add a CHANGELOG entry in a PR; merging to main publishes it."
+);

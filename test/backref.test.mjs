@@ -108,3 +108,16 @@ describe("Back References", () => {
     );
   });
 });
+
+describe("Back References in parse() and choose()", () => {
+  it("both leave a forward reference literal", () => {
+    assert.deepEqual([...parse("{$0} {a|b}")], ["{$0} a", "{$0} b"]);
+    assert.equal(choose("{$0} {a|b}")(1), "{$0} b");
+  });
+
+  it("rebuilds an invalid reference with the caller's delimiters", () => {
+    const options = { patternStart: "<", patternEnd: ">" };
+    assert.deepEqual([...parse("<$5> <a>", options)], ["<$5> a"]);
+    assert.equal(choose("<$5> <a>", options)(0), "<$5> a");
+  });
+});
