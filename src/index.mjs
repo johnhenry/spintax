@@ -395,6 +395,18 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const escapeCharacterClass = (text) => text.replace(/[\]\\^-]/g, "\\$&");
 
 /**
+ * Matches the run of separators at the end of a pattern
+ * @param {string} separator
+ * @returns {RegExp}
+ * @private
+ */
+function trailingSeparators(separator) {
+  const literal = escapeRegExp(separator);
+  // A group is only needed for longer separators, and is slower to match
+  return new RegExp(separator.length === 1 ? `${literal}+$` : `(?:${literal})+$`);
+}
+
+/**
  * Determines if a pattern contains only numeric values and commas (a range pattern)
  * @param {string} pattern - The pattern to check
  * @param {string} separator - The separator character
@@ -406,7 +418,7 @@ function isRangePattern(pattern, separator = ",") {
   const noWhitespace = pattern.replace(/\s+/g, "");
 
   // Remove trailing commas if present
-  const separatorPattern = new RegExp(`(?:${escapeRegExp(separator)})+$`);
+  const separatorPattern = trailingSeparators(separator);
   const trimmedPattern = noWhitespace.replace(separatorPattern, "");
 
   // Must have at least one comma to be a range
@@ -443,7 +455,7 @@ function parseRangePattern(pattern, separator = ",") {
   const noWhitespace = pattern.replace(/\s+/g, "");
 
   // Remove trailing commas
-  const separatorPattern = new RegExp(`(?:${escapeRegExp(separator)})+$`);
+  const separatorPattern = trailingSeparators(separator);
   const trimmedPattern = noWhitespace.replace(separatorPattern, "");
 
   // Split by comma and convert to numbers
